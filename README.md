@@ -56,3 +56,6 @@ If this module is useful to you, you can support its development through Revolut
 
 ## Optional ProBG Language Domains integration (development)
 When a mapped domain context and the companion integration.php API are present, public entity links use the shared store/language-aware URL builder and prices use the configured fixed domain currency. Otherwise native behavior is retained. Blank prices remain blank and amounts remain before tax; conversion is not a checkout quote. Domains with no fixed currency publish base currency, not visitor session currency. Unsupported or unavailable entity links retain native fallback; verify catalog assignments and feed links. Cache by host and route; test performance on large catalogs. This is a source-only change, not a packaged release.
+
+## Release integrity
+PR and main workflows build temporary revision-suffixed test archives only. Official releases are triggered by an explicit new vX.Y.Z tag matching install.xml; existing release assets are never replaced. The workflow no longer commits generated archives to main. Historical dist archives remain historical. The tracked 1.3.0 archive and checksum manifest were restored to their pre-integration state after an automatic build attempted to reuse the published version. The integration source is retained and will be included in the next explicitly versioned release.

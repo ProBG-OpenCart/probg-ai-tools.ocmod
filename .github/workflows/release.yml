@@ -1,109 +1,69 @@
-name: Build and publish release
+name: Validate package and publish explicit releases
 
 on:
+  pull_request:
   push:
-    branches:
-      - main
+    branches: [main]
+    tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
-
+  package:
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-
-      - name: Resolve version
-        id: version
+          persist-credentials: false
+      - name: Validate source and build
         shell: bash
         run: |
           set -euo pipefail
-          VERSION=$(sed -n 's:.*<version>\(.*\)</version>.*:\1:p' install.xml | head -n1)
-          if [ -z "$VERSION" ]; then
-            echo "Unable to read version from install.xml" >&2
-            exit 1
+          VERSION=$(php -r '$x=simplexml_load_file("install.xml"); echo (string)$x->version;')
+          [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]]
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$VERSION" ]]
+            PACKAGE="probg-ai-tools-$VERSION.ocmod.zip"
+          else
+            PACKAGE="probg-ai-tools-$VERSION-test-${GITHUB_SHA:0:12}.ocmod.zip"
           fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-          echo "package=probg-ai-tools-$VERSION.ocmod.zip" >> "$GITHUB_OUTPUT"
-
-      - name: Validate source
-        shell: bash
-        run: |
-          set -euo pipefail
           find upload -type f -name '*.php' -print0 | xargs -0 -n1 php -l
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET
-          ET.parse('install.xml')
-          print('install.xml: OK')
-          PY
-
-      - name: Build installation package
-        shell: bash
-        run: |
-          set -euo pipefail
-          PACKAGE='${{ steps.version.outputs.package }}'
-          mkdir -p dist
-          rm -f "dist/$PACKAGE"
-          zip -rq "dist/$PACKAGE" install.xml upload -x '*.DS_Store' '*/.DS_Store'
-          unzip -t "dist/$PACKAGE"
-          unzip -l "dist/$PACKAGE" | grep -q 'install.xml'
-          unzip -l "dist/$PACKAGE" | grep -q 'upload/admin/controller/extension/feed/probg_ai_tools.php'
-          unzip -l "dist/$PACKAGE" | grep -q 'upload/catalog/controller/extension/feed/probg_ai_tools.php'
-
-      - name: Update SHA256 checksums
-        shell: bash
-        run: |
-          set -euo pipefail
-          PACKAGE='${{ steps.version.outputs.package }}'
-          touch dist/SHA256SUMS
-          grep -v -F "  $PACKAGE" dist/SHA256SUMS > dist/SHA256SUMS.tmp || true
-          sha256sum "dist/$PACKAGE" >> dist/SHA256SUMS.tmp
-          mv dist/SHA256SUMS.tmp dist/SHA256SUMS
-
-      - name: Commit package to dist
-        shell: bash
-        run: |
-          set -euo pipefail
-          VERSION='${{ steps.version.outputs.version }}'
-          PACKAGE='${{ steps.version.outputs.package }}'
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add "dist/$PACKAGE" dist/SHA256SUMS
-          git diff --cached --check
-          git commit -m "build: add ProBG AI Tools $VERSION installation package"
-          git push origin HEAD:main
-
-      - name: Create version tag
-        shell: bash
-        run: |
-          set -euo pipefail
-          TAG='${{ steps.version.outputs.tag }}'
-          VERSION='${{ steps.version.outputs.version }}'
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
-            echo "Tag $TAG already exists" >&2
-            exit 1
-          fi
-          git tag -a "$TAG" -m "ProBG AI Tools $VERSION"
-          git push origin "$TAG"
-
-      - name: Create GitHub Release
+          mkdir -p /tmp/probg-ai-package
+          zip -rq "/tmp/probg-ai-package/$PACKAGE" install.xml upload -x '*.DS_Store' '*/.DS_Store'
+          unzip -tq "/tmp/probg-ai-package/$PACKAGE"
+          (cd /tmp/probg-ai-package; sha256sum "$PACKAGE" > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-tools-package
+          path: /tmp/probg-ai-package/
+          if-no-files-found: error
+          retention-days: 14
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ai-tools-package
+          path: /tmp/probg-ai-package
+      - name: Publish new release only
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          TAG='${{ steps.version.outputs.tag }}'
-          VERSION='${{ steps.version.outputs.version }}'
-          PACKAGE='${{ steps.version.outputs.package }}'
-          gh release create "$TAG" \
-            "dist/$PACKAGE#ProBG AI Tools $VERSION installation package" \
-            "dist/SHA256SUMS#SHA256 checksums" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "ProBG AI Tools $VERSION" \
-            --notes-file RELEASE_NOTES.md
+          VERSION=$(php -r '$x=simplexml_load_file("install.xml"); echo (string)$x->version;')
+          [[ "$GITHUB_REF_NAME" == "v$VERSION" ]]
+          (cd /tmp/probg-ai-package; sha256sum -c SHA256SUMS)
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace assets." >&2
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" --title "ProBG AI Tools $VERSION" --notes-file RELEASE_NOTES.md "/tmp/probg-ai-package/probg-ai-tools-$VERSION.ocmod.zip" /tmp/probg-ai-package/SHA256SUMS
