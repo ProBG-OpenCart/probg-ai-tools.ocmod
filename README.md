@@ -53,3 +53,6 @@ The package in `dist/` represents the current released version. Source changes m
 If this module is useful to you, you can support its development through Revolut:
 
 [![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-Revolut-0075EB?style=for-the-badge&logo=revolut&logoColor=white)](https://revolut.me/vtotev)
+
+## Optional ProBG Language Domains integration (development)
+When a mapped domain context and the companion integration.php API are present, public entity links use the shared store/language-aware URL builder and prices use the configured fixed domain currency. Otherwise native behavior is retained. Blank prices remain blank and amounts remain before tax; conversion is not a checkout quote. Domains with no fixed currency publish base currency, not visitor session currency. Unsupported or unavailable entity links retain native fallback; verify catalog assignments and feed links. Cache by host and route; test performance on large catalogs. This is a source-only change, not a packaged release.

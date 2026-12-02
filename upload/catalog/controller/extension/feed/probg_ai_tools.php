@@ -560,15 +560,20 @@ class ControllerExtensionFeedProbgAiTools extends Controller {
       $price = ($price_source !== null && $price_source !== '') ? (float)$price_source : '';
       $special_price = ($product['special'] !== null && $product['special'] !== '' && (float)$product['special'] > 0) ? (float)$product['special'] : '';
 
+      $prices = array('price'=>$price,'special_price'=>$special_price,'currency'=>(string)$this->config->get('config_currency'));
+      if ($this->languageDomainsIntegration()) {
+        $prices = \ProbgLanguageDomains\Integration::feedPrices($this->registry,$price,$special_price);
+      }
+
       $item = array(
         'id' => $product_id,
         'type' => 'product',
         'name' => $this->cleanText($product['name']),
         'url' => $this->buildPublicUrl('product/product', 'product_id=' . $product_id),
         'description' => $this->truncateText($this->cleanText($description), 300),
-        'price' => $price,
-        'special_price' => $special_price,
-        'currency' => (string)$this->config->get('config_currency'),
+        'price' => $prices['price'],
+        'special_price' => $prices['special_price'],
+        'currency' => $prices['currency'],
         'model' => isset($product['model']) ? $this->cleanText($product['model']) : '',
         'sku' => isset($product['sku']) ? $this->cleanText($product['sku']) : '',
         'quantity' => isset($product['quantity']) ? (int)$product['quantity'] : null,
@@ -822,7 +827,20 @@ class ControllerExtensionFeedProbgAiTools extends Controller {
     return strlen($text);
   }
 
+  private function languageDomainsIntegration() {
+    $file = DIR_SYSTEM . 'library/probg_language_domains/integration.php';
+    if (!$this->registry->get('probg_language_domains_context') || !is_file($file)) {
+      return false;
+    }
+    require_once $file;
+    return class_exists('ProbgLanguageDomains\\Integration') && method_exists('ProbgLanguageDomains\\Integration','feedPrices') && method_exists('ProbgLanguageDomains\\Integration','publicUrl');
+  }
+
   private function buildPublicUrl($route, $args = '') {
+    if ($this->languageDomainsIntegration()) {
+      $url = \ProbgLanguageDomains\Integration::publicUrl($this->registry,$route,$args);
+      if ($url !== null) { return $url; }
+    }
     return $this->url->link($route, $args, $this->isHttps());
   }
 
